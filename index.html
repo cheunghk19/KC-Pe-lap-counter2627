@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>英小體育 - 自動數圈系統 (ArUco測試版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 js-aruco 庫 -->
+    <script src="https://rawcdn.githack.com/jcmellado/js-aruco/master/src/cv.js"></script>
+    <script src="https://rawcdn.githack.com/jcmellado/js-aruco/master/src/aruco.js"></script>
+    <!-- 引入 html2pdf.js 用於輸出 PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        /* 隱藏原生影片元素，我們只用 Canvas 來繪製畫面與標籤 */
+        #video { display: none; }
+        .canvas-container {
+            position: relative;
+            width: 100%;
+            background-color: #000;
+            border-radius: 0.75rem;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            max-height: 70vh;
+            object-fit: contain;
+        }
+        /* 美化表格捲軸 */
+        .table-container::-webkit-scrollbar { width: 6px; }
+        .table-container::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        .table-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800">
+
+    <div class="max-w-7xl mx-auto p-4 md:p-6">
+        <!-- 標題區塊 -->
+        <header class="mb-6 flex flex-col md:flex-row justify-between items-center bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+            <div>
+                <h1 class="text-2xl md:text-3xl font-extrabold text-emerald-700 tracking-tight">🏃‍♂️ 英小體育 - 自動數圈系統</h1>
+                <p class="text-sm text-slate-500 mt-1">ArUco 視覺標籤辨識原型 (純前端無伺服器版)</p>
+            </div>
+            <div class="mt-4 md:mt-0 flex gap-3">
+                <button id="startBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-5 rounded-lg shadow transition-colors duration-200 flex items-center">
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    啟動鏡頭與語音
+                </button>
+                <button id="exportPdfBtn" class="bg-indigo-100 hover:bg-indigo-200 text-indigo-700 font-semibold py-2 px-5 rounded-lg shadow-sm transition-colors duration-200 border border-indigo-200 flex items-center">
+                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    匯出 PDF
+                </button>
+                <button id="resetBtn" class="bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold py-2 px-5 rounded-lg shadow-sm transition-colors duration-200 border border-rose-200">
+                    重設數據
+                </button>
+            </div>
+        </header>
+
+        <!-- 主要內容區塊 -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- 左側：鏡頭與辨識畫面 (佔 2 欄) -->
+            <div class="lg:col-span-2 space-y-4">
+                <div class="canvas-container">
+                    <video id="video" autoplay playsinline muted></video>
+                    <!-- 用於顯示影片並畫出 ArUco 標記框的畫布 -->
+                    <canvas id="canvas"></canvas>
+                    
+                    <!-- 狀態提示層 -->
+                    <div id="statusOverlay" class="absolute inset-0 flex items-center justify-center bg-black/60 text-white flex-col">
+                        <svg class="w-16 h-16 mb-4 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                        <p class="text-lg font-medium tracking-wide">請點擊上方「啟動鏡頭」</p>
+                        <p class="text-sm text-slate-300 mt-2">系統將要求使用後置鏡頭權限</p>
+                    </div>
+                </div>
+                
+                <div class="bg-blue-50 border-l-4 border-blue-500 p-4 rounded-r-lg">
+                    <h3 class="text-blue-800 font-semibold mb-1">測試指南：</h3>
+                    <ul class="text-sm text-blue-700 list-disc list-inside space-y-1">
+                        <li>在 Google 搜尋 "ArUco Marker Generator" (選擇 Original ArUco 字典)。</li>
+                        <li>將印出的標籤對準鏡頭。防重複計算 (Cooldown) 設定為 <strong>10秒</strong>。</li>
+                        <li>確保 iPad 未處於靜音模式，以聆聽廣東話語音播報。</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- 右側：成績儀表板 (佔 1 欄) -->
+            <div id="exportArea" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[600px] lg:h-auto">
+                <div class="bg-slate-50 border-b border-slate-200 px-5 py-4 flex justify-between items-center">
+                    <h2 class="text-lg font-bold text-slate-700 flex items-center">
+                        <svg class="w-5 h-5 mr-2 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"></path></svg>
+                        實時成績板
+                    </h2>
+                    <span class="text-xs font-semibold bg-slate-200 text-slate-600 px-2 py-1 rounded-full" id="totalRunners">0 人</span>
+                </div>
+                
+                <!-- 班級與日期設定區塊 (加入匯出範圍) -->
+                <div class="px-5 py-3 bg-white border-b border-slate-100 flex flex-col sm:flex-row gap-4 justify-between items-center">
+                    <div class="flex gap-4 w-full sm:w-auto">
+                        <div class="flex items-center gap-2">
+                            <label for="className" class="text-sm font-semibold text-slate-600 whitespace-nowrap">班級:</label>
+                            <input type="text" id="className" placeholder="例如: 5A" class="border border-slate-300 rounded px-2 py-1 text-sm focus:ring-emerald-500 focus:border-emerald-500 w-24">
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <label for="recordDate" class="text-sm font-semibold text-slate-600 whitespace-nowrap">日期:</label>
+                            <input type="date" id="recordDate" class="border border-slate-300 rounded px-2 py-1 text-sm focus:ring-emerald-500 focus:border-emerald-500">
+                        </div>
+                    </div>
+                    <!-- 隱藏的列印時間標籤，僅在匯出 PDF 時顯示 -->
+                    <div id="exportTimestamp" class="text-xs text-slate-500 font-mono hidden"></div>
+                </div>
+
+                <!-- 列表容器 -->
+                <div class="flex-1 overflow-y-auto table-container p-0">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="sticky top-0 bg-white shadow-sm ring-1 ring-slate-200">
+                            <tr>
+                                <th class="py-3 px-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">學生 ID (ArUco)</th>
+                                <th class="py-3 px-4 text-xs font-semibold text-slate-500 uppercase tracking-wider text-center">圈數</th>
+                                <th class="py-3 px-4 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right">最後過線時間</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lapTableBody" class="divide-y divide-slate-100">
+                            <!-- 資料列會透過 JS 動態生成 -->
+                            <tr>
+                                <td colspan="3" class="py-8 text-center text-slate-400 text-sm">尚未有學生過線</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // --- 核心變數與設定 ---
+        let video, canvas, context;
+        let detector;
+        let animationId;
+        let isStreaming = false;
+        
+        // 成績數據結構： { id: { laps: 0, lastSeen: timestamp } }
+        let lapsData = {}; 
+        
+        // 防錯設定：同一個 ID 的冷卻時間 (毫秒)。設定 10000ms = 10秒
+        const COOLDOWN_MS = 10000; 
+
+        // --- 初始化設定 ---
+        window.onload = () => {
+            video = document.getElementById("video");
+            canvas = document.getElementById("canvas");
+            context = canvas.getContext("2d", { willReadFrequently: true });
+            
+            // 初始化 js-aruco 偵測器
+            detector = new AR.Detector();
+            
+            // 綁定按鈕事件
+            document.getElementById("startBtn").addEventListener("click", startSystem);
+            document.getElementById("exportPdfBtn").addEventListener("click", exportToPDF);
+            document.getElementById("resetBtn").addEventListener("click", resetData);
+            
+            // 設定預設日期為今日 (使用 en-CA 格式可直接產出 YYYY-MM-DD 供 input 使用)
+            const today = new Date().toLocaleDateString('en-CA');
+            document.getElementById("recordDate").value = today;
+        };
+
+        // --- 啟動系統 (相機 + 語音授權) ---
+        async function startSystem() {
+            if (isStreaming) return;
+            
+            // 1. 解鎖 iOS 語音 (必須在用戶點擊事件中觸發)
+            const unlockUtterance = new SpeechSynthesisUtterance('');
+            window.speechSynthesis.speak(unlockUtterance);
+
+            // 2. 請求相機權限 (強制使用後置鏡頭)
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { 
+                        facingMode: "environment",
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+                
+                video.srcObject = stream;
+                video.play();
+                
+                document.getElementById('statusOverlay').style.display = 'none';
+                document.getElementById('startBtn').classList.add('opacity-50', 'cursor-not-allowed');
+                document.getElementById('startBtn').innerHTML = '鏡頭運作中...';
+                isStreaming = true;
+
+                // 當影片準備好時，開始偵測迴圈
+                video.addEventListener('loadeddata', () => {
+                    requestAnimationFrame(processFrame);
+                });
+
+            } catch (err) {
+                console.error("相機存取失敗: ", err);
+                alert("無法存取相機，請檢查瀏覽器權限設定。\n錯誤訊息: " + err.message);
+            }
+        }
+
+        // --- 影像處理與 ArUco 辨識迴圈 ---
+        function processFrame() {
+            if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                // 將 canvas 大小設為與影片實際解像度一致
+                if (canvas.width !== video.videoWidth) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
+
+                // 1. 將影片當前幀畫到 Canvas 上
+                context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                
+                // 2. 獲取影像數據供演算法分析
+                const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+                
+                // 3. 執行 js-aruco 偵測
+                const markers = detector.detect(imageData);
+                
+                // 4. 繪製視覺回饋並處理邏輯
+                if (markers.length > 0) {
+                    drawMarkers(markers);
+                    handleLapLogic(markers);
+                }
+            }
+            
+            // 繼續下一幀
+            animationId = requestAnimationFrame(processFrame);
+        }
+
+        // --- 在畫布上畫出辨識到的標籤方框 ---
+        function drawMarkers(markers) {
+            markers.forEach(marker => {
+                const corners = marker.corners;
+                
+                // 畫出四邊形的框 (螢光綠色)
+                context.strokeStyle = "#10b981"; // Tailwind emerald-500
+                context.lineWidth = 4;
+                context.beginPath();
+                for (let i = 0; i < corners.length; i++) {
+                    context.moveTo(corners[i].x, corners[i].y);
+                    const next = (i + 1) % corners.length;
+                    context.lineTo(corners[next].x, corners[next].y);
+                }
+                context.stroke();
+                context.closePath();
+
+                // 畫出四個角落的小紅點，幫助確認方向
+                context.fillStyle = "#ef4444"; // red-500
+                corners.forEach(corner => {
+                    context.beginPath();
+                    context.arc(corner.x, corner.y, 4, 0, 2 * Math.PI);
+                    context.fill();
+                });
+
+                // 在標籤上方顯示 ID
+                context.font = "bold 24px Inter, sans-serif";
+                context.fillStyle = "#10b981";
+                // 簡單加上黑色邊框讓文字在任何背景都清晰
+                context.lineWidth = 3;
+                context.strokeStyle = "black";
+                const textX = corners[0].x;
+                const textY = corners[0].y - 10;
+                context.strokeText("ID: " + marker.id, textX, textY);
+                context.fillText("ID: " + marker.id, textX, textY);
+            });
+        }
+
+        // --- 核心業務邏輯：防重複計算與語音觸發 ---
+        function handleLapLogic(markers) {
+            const now = Date.now();
+            
+            markers.forEach(marker => {
+                const studentId = marker.id;
+                
+                // 如果是第一次見到這個學生
+                if (!lapsData[studentId]) {
+                    lapsData[studentId] = { laps: 1, lastSeen: now };
+                    triggerSuccessEvent(studentId, 1);
+                } else {
+                    // 如果不是第一次，檢查是否過了冷卻時間 (Cooldown)
+                    const timeSinceLastSeen = now - lapsData[studentId].lastSeen;
+                    
+                    if (timeSinceLastSeen > COOLDOWN_MS) {
+                        // 過了冷卻時間，圈數 +1
+                        lapsData[studentId].laps += 1;
+                        lapsData[studentId].lastSeen = now;
+                        triggerSuccessEvent(studentId, lapsData[studentId].laps);
+                    } else {
+                        // 在冷卻時間內 (例如他還在鏡頭前走動)，只更新最後出現時間，不加圈數
+                        // lapsData[studentId].lastSeen = now; 
+                        // 注意：如果想要求學生必須離開鏡頭 5 秒後再出現才算，就打開上面那行。
+                        // 如果只是單純要求兩次計圈間隔 5 秒，就不更新 lastSeen。這裡採用後者。
+                    }
+                }
+            });
+        }
+
+        // --- 成功計圈時的視覺更新與語音 ---
+        function triggerSuccessEvent(id, lapCount) {
+            updateDashboardUI();
+            
+            // 語音播報 (廣東話)
+            speak(`嗶！${id}號，第${lapCount}圈`);
+            
+            // 螢幕閃爍特效 (簡單的視覺回饋)
+            const originalBorder = canvas.style.border;
+            canvas.style.border = "8px solid #10b981";
+            setTimeout(() => { canvas.style.border = originalBorder; }, 300);
+        }
+
+        // --- 語音合成函數 ---
+        function speak(text) {
+            if ('speechSynthesis' in window) {
+                // 取消當前正在播放的語音，確保最新過線的學生能被即時讀出
+                window.speechSynthesis.cancel();
+                
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'zh-HK'; // 設定為廣東話
+                utterance.rate = 1.2; // 稍微調快語速，適合運動節奏
+                utterance.pitch = 1.1; 
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        // --- 更新右側儀表板 UI ---
+        function updateDashboardUI() {
+            const tbody = document.getElementById("lapTableBody");
+            tbody.innerHTML = ""; // 清空舊內容
+            
+            // 提取數據並轉換為陣列，依據最近過線時間排序 (最新的在最上)
+            const students = Object.keys(lapsData).map(id => ({
+                id: id,
+                laps: lapsData[id].laps,
+                lastSeen: lapsData[id].lastSeen
+            })).sort((a, b) => b.lastSeen - a.lastSeen);
+            
+            document.getElementById("totalRunners").innerText = `${students.length} 人`;
+
+            if (students.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="3" class="py-8 text-center text-slate-400 text-sm">尚未有學生過線</td></tr>`;
+                return;
+            }
+
+            students.forEach((student, index) => {
+                const timeString = new Date(student.lastSeen).toLocaleTimeString('zh-HK');
+                
+                // 第一行 (最新過線的) 加入一點高亮特效
+                const rowClass = index === 0 ? "bg-emerald-50 transition-colors duration-500" : "bg-white";
+                const textClass = index === 0 ? "font-bold text-emerald-700" : "text-slate-700";
+                const badgeClass = index === 0 ? "bg-emerald-500 text-white shadow-sm" : "bg-slate-100 text-slate-700";
+
+                const tr = document.createElement("tr");
+                tr.className = `border-b border-slate-50 hover:bg-slate-50 ${rowClass}`;
+                tr.innerHTML = `
+                    <td class="py-3 px-4">
+                        <div class="flex items-center">
+                            <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-sm font-bold text-slate-600 mr-3">
+                                #${student.id}
+                            </div>
+                            <span class="${textClass}">學生 ID: ${student.id}</span>
+                        </div>
+                    </td>
+                    <td class="py-3 px-4 text-center">
+                        <span class="inline-flex items-center justify-center px-3 py-1 text-sm font-bold rounded-full ${badgeClass}">
+                            ${student.laps}
+                        </span>
+                    </td>
+                    <td class="py-3 px-4 text-right text-sm text-slate-500 font-mono">
+                        ${timeString}
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        // --- 重設資料 ---
+        function resetData() {
+            const pwd = prompt("請輸入重設密碼：");
+            if (pwd === "kcobaps1") {
+                lapsData = {};
+                updateDashboardUI();
+                alert("資料已重設。");
+            } else if (pwd !== null) {
+                alert("密碼錯誤");
+            }
+        }
+
+        // --- 匯出 PDF ---
+        function exportToPDF() {
+            // 針對右側成績儀表板進行匯出
+            const element = document.getElementById('exportArea');
+            
+            // 準備檔案名稱與時間標記
+            const className = document.getElementById('className').value || '未命名班級';
+            const recordDate = document.getElementById('recordDate').value || new Date().toLocaleDateString('en-CA');
+            const timeString = new Date().toLocaleTimeString('zh-HK', { hour12: false }).replace(/:/g, '');
+            const filename = `英小體育_跑圈成績_${className}_${recordDate}_${timeString}.pdf`;
+
+            // 顯示匯出時間標籤
+            const exportTimestamp = document.getElementById('exportTimestamp');
+            exportTimestamp.innerText = `列印時間: ${new Date().toLocaleString('zh-HK')}`;
+            exportTimestamp.classList.remove('hidden');
+
+            // 為了讓 PDF 內的輸入框看起來像純文字，暫時移除邊框
+            const inputs = element.querySelectorAll('input');
+            inputs.forEach(input => {
+                input.dataset.originalClass = input.className;
+                input.className = "px-1 py-1 text-sm font-bold text-slate-800 bg-transparent outline-none";
+            });
+            
+            // PDF 匯出選項
+            const opt = {
+                margin:       0.5,
+                filename:     filename,
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2 }, // 提高解析度
+                jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
+            };
+            
+            // 暫時移除固定高度，以便捕捉所有表格內容
+            const originalHeight = element.style.height;
+            element.style.height = 'max-content'; 
+            
+            html2pdf().set(opt).from(element).save().then(() => {
+                // 下載完成後恢復原本的設定
+                element.style.height = originalHeight || '';
+                exportTimestamp.classList.add('hidden');
+                // 恢復 input 樣式
+                inputs.forEach(input => {
+                    input.className = input.dataset.originalClass;
+                });
+            });
+        }
+    </script>
+</body>
+</html>
